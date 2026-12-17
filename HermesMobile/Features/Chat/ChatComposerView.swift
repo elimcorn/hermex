@@ -764,7 +764,9 @@ struct MessageComposerView: View {
             presentFilesAfterMediaPickerDismisses = false
             prepareForComposerPresentation()
             Task { @MainActor in
-                await Task.yield()
+                // The attachment sheet's dismissal animation must finish before the
+                // document picker is presented, otherwise UIKit drops the presentation.
+                try? await Task.sleep(for: .milliseconds(550))
                 showFileImporter = true
             }
         }

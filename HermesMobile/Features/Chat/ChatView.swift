@@ -3977,16 +3977,37 @@ struct ChatView: View {
         }
 
         try validateAttachmentSize(for: url)
-        let data = try Data(contentsOf: url)
+        let data = try readAttachmentData(at: url)
         let filename = url.lastPathComponent.isEmpty
             ? suggestedName ?? "pasted-file"
             : url.lastPathComponent
+        try validateAttachmentSize(byteCount: data.count, filename: filename)
         return PastedFile(data: data, filename: filename)
     }
 
+    /// Files picked from the Files app or iCloud Drive can be dataless placeholders;
+    /// a coordinated read downloads them and hands over access before `Data(contentsOf:)`.
+    private func readAttachmentData(at url: URL) throws -> Data {
+        var coordinatorError: NSError?
+        var readError: Error?
+        var data: Data?
+
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { readableURL in
+            do {
+                data = try Data(contentsOf: readableURL)
+            } catch {
+                readError = error
+            }
+        }
+
+        if let coordinatorError { throw coordinatorError }
+        if let readError { throw readError }
+        guard let data else { throw PastedFileError.unreadableURL }
+        return data
+    }
+
     private func validateAttachmentSize(for url: URL) throws {
-        let values = try url.resourceValues(forKeys: [.fileSizeKey])
-        guard let size = values.fileSize,
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
               size > (isHermesSession ? BotAttachmentUpload.maximumFileBytes : PendingAttachment.maximumUploadBytes)
         else {
             return
@@ -3994,6 +4015,14 @@ struct ChatView: View {
         if isHermesSession { throw BotAttachmentFailure.limit }
 
         let filename = url.lastPathComponent.isEmpty ? String(localized: "Selected file") : url.lastPathComponent
+        throw PastedFileError.fileTooLarge(filename: filename)
+    }
+
+    private func validateAttachmentSize(byteCount: Int, filename: String) throws {
+        guard byteCount > (isHermesSession ? BotAttachmentUpload.maximumFileBytes : PendingAttachment.maximumUploadBytes) else {
+            return
+        }
+        if isHermesSession { throw BotAttachmentFailure.limit }
         throw PastedFileError.fileTooLarge(filename: filename)
     }
 
