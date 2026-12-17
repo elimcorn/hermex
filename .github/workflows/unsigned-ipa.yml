@@ -1,0 +1,63 @@
+name: Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [zh-fix]
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
+          [ -d "$DEVELOPER_DIR" ] || DEVELOPER_DIR=$(ls -d /Applications/Xcode*.app/Contents/Developer | tail -1)
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project HermesMobile.xcodeproj \
+            -scheme HermesMobile \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            -showBuildTimingSummary \
+            APP_BUNDLE_IDENTIFIER=ai.nousresearch.hermes.mobile \
+            APP_GROUP_IDENTIFIER=group.ai.nousresearch.hermes.mobile \
+            DEVELOPMENT_TEAM= \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" 2>&1 | tee build.log | tail -60
+
+      - name: Package
+        if: success()
+        run: |
+          set -euo pipefail
+          APP=$(find DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          rm -rf Payload out.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          /usr/bin/ditto -c -k --keepParent Payload "HermesMobile-unsigned.ipa"
+          ls -la HermesMobile-unsigned.ipa
+
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: unsigned-ipa
+          path: HermesMobile-unsigned.ipa
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 3
